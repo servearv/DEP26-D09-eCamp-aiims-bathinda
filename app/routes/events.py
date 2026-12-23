@@ -181,6 +181,11 @@ def api_volunteer_join(event_id):
     
     with get_db_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur.execute("SELECT role FROM Users WHERE username = %s", (username,))
+        user_row = cur.fetchone()
+        if user_row and user_row.get("role"):
+            category = user_row["role"]
+
         try:
             # Upsert: if previously left, reactivate
             cur.execute(
@@ -322,8 +327,16 @@ def api_event_stats(event_id):
         
         for r in records:
             try:
-                d = json.loads(r["json_data"])
-                a = d.get("status", d.get("assessment", ""))
+                d = json.loads(r["json_data"]) if isinstance(r["json_data"], str) else (r["json_data"] or {})
+                raw = str(d.get("status") or d.get("assessment") or "").strip().upper()
+                if raw in ("N", "NORMAL"):
+                    a = "N"
+                elif raw in ("O", "OBSERVATION"):
+                    a = "O"
+                elif raw in ("R", "REFERRED", "REFERRAL"):
+                    a = "R"
+                else:
+                    continue
                 cat = r["category"] or "Other"
                 if cat not in dept_breakdown:
                     dept_breakdown[cat] = {"N": 0, "O": 0, "R": 0}
@@ -342,9 +355,12 @@ def api_event_stats(event_id):
         # Get individual health records (filtered)
         cur.execute(f"""
             SELECT hr.record_id, hr.student_id, st.name AS student_name,
-                   hr.doctor_id, hr.category, hr.json_data, hr.timestamp
+                   hr.doctor_id,
+                   COALESCE(NULLIF(hr.doctor_name, ''), u.name, hr.doctor_id) AS doctor_name,
+                   hr.category, hr.json_data, hr.timestamp
             FROM Health_Records hr
             JOIN Students st ON hr.student_id = st.student_id
+            LEFT JOIN Users u ON u.username = hr.doctor_id
             WHERE hr.event_id = %s AND {hr_join_where}
             ORDER BY hr.timestamp DESC
         """, [event_id] + student_params)

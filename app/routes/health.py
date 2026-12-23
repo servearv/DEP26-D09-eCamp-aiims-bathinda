@@ -20,6 +20,7 @@ def api_create_health_record():
     student_id = data.get("student_id")
     event_id = data.get("event_id", data.get("camp_id", 1))
     doctor_id = session["user"]["username"]
+    doctor_name = session["user"].get("name") or doctor_id
     category = data.get("category")
     json_data = data.get("json_data")
     ts = datetime.utcnow().isoformat()
@@ -28,9 +29,9 @@ def api_create_health_record():
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO Health_Records "
-            "(student_id, event_id, doctor_id, category, json_data, timestamp) "
-            "VALUES (%s,%s,%s,%s,%s,%s)",
-            (student_id, event_id, doctor_id, category, json_data, ts),
+            "(student_id, event_id, doctor_id, doctor_name, category, json_data, timestamp) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            (student_id, event_id, doctor_id, doctor_name, category, json_data, ts),
         )
         conn.commit()
         
@@ -58,11 +59,16 @@ def api_save_full_exam():
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         
         cur.execute(
-            "SELECT role FROM Users WHERE username = %s", (doctor_id,)
+            "SELECT role, name, COALESCE(is_active, TRUE) AS is_active FROM Users WHERE username = %s",
+            (doctor_id,),
         )
         user_row = cur.fetchone()
+        if not user_row or not user_row["is_active"]:
+            return jsonify({"success": False, "message": "Account is inactive"}), 403
+
+        doctor_name = (user_row.get("name") or "").strip() or session["user"].get("name") or doctor_id
         
-        if user_row and specialist_category != "FullExam":
+        if specialist_category != "FullExam":
             user_role = user_row["role"]
             if user_role != specialist_category and user_role != "Admin":
                 return jsonify({
@@ -81,17 +87,18 @@ def api_save_full_exam():
 
             if existing:
                 cur.execute(
-                    "UPDATE Health_Records SET json_data = %s, timestamp = %s, doctor_id = %s "
+                    "UPDATE Health_Records "
+                    "SET json_data = %s, timestamp = %s, doctor_id = %s, doctor_name = %s "
                     "WHERE record_id = %s",
-                    (json_str, ts, doctor_id, existing["record_id"]),
+                    (json_str, ts, doctor_id, doctor_name, existing["record_id"]),
                 )
                 record_id = existing["record_id"]
             else:
                 cur.execute(
                     "INSERT INTO Health_Records "
-                    "(student_id, event_id, doctor_id, category, json_data, timestamp) "
-                    "VALUES (%s,%s,%s,%s,%s,%s) RETURNING record_id",
-                    (student_id, event_id, doctor_id, specialist_category, json_str, ts),
+                    "(student_id, event_id, doctor_id, doctor_name, category, json_data, timestamp) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING record_id",
+                    (student_id, event_id, doctor_id, doctor_name, specialist_category, json_str, ts),
                 )
                 record_id = cur.fetchone()["record_id"]
 
@@ -111,9 +118,10 @@ def api_save_full_exam():
                 existing = cur.fetchone()
                 if existing:
                     cur.execute(
-                        "UPDATE Health_Records SET json_data = %s, timestamp = %s, doctor_id = %s "
+                        "UPDATE Health_Records "
+                        "SET json_data = %s, timestamp = %s, doctor_id = %s, doctor_name = %s "
                         "WHERE record_id = %s",
-                        (json_str, ts, doctor_id, existing["record_id"]),
+                        (json_str, ts, doctor_id, doctor_name, existing["record_id"]),
                     )
                     record_id = existing["record_id"]
                     conn.commit()
@@ -144,8 +152,11 @@ def api_get_health_records(student_id):
     with get_db_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute(
-            "SELECT category, json_data, timestamp, doctor_id "
-            "FROM Health_Records WHERE student_id = %s ORDER BY timestamp DESC",
+            "SELECT hr.category, hr.json_data, hr.timestamp, hr.doctor_id, "
+            "COALESCE(NULLIF(hr.doctor_name, ''), u.name, hr.doctor_id) AS doctor_name "
+            "FROM Health_Records hr "
+            "LEFT JOIN Users u ON u.username = hr.doctor_id "
+            "WHERE hr.student_id = %s ORDER BY hr.timestamp DESC",
             (student_id,),
         )
         rows = cur.fetchall()

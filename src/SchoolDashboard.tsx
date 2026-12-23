@@ -1,21 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import { io } from 'socket.io-client';
 import {
   Calendar, Users, Plus, X, Check, ChevronRight, ArrowRight,
   Upload, Download, FileText, Activity, UserPlus, Search,
   ChevronDown, AlertTriangle, BarChart3, ClipboardList, Printer,
-  Bell, ClipboardCheck, Loader2, AlertCircle, History
+  Bell, ClipboardCheck, Loader2, AlertCircle, History, Eye
 } from 'lucide-react';
 import GeneralInfoForm from './GeneralInfoForm';
 import AnalyticsPanel from './components/AnalyticsCharts';
 import { AddStudentModal, CSVUploadPanel } from './components/StudentModals';
 import DownloadDataButton from './components/DownloadDataButton';
+import AssessmentTemplatePreview from './components/AssessmentTemplatePreview';
 import { printSlips, fetchSlips, openPrintWindow } from './lib/printSlip';
 import { specialtyLabel } from './constants/specialties';
-
-// Socket.IO client (optional)
-let io: any = null;
-try { io = require('socket.io-client'); } catch {}
 
 // ── Types ──
 type User = { username: string; role: string; name: string };
@@ -141,7 +139,7 @@ export default function SchoolDashboard({ user }: { user: User }) {
 function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventData) => void }) {
   const [events, setEvents] = useState<EventData[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'Ongoing' | 'Upcoming' | 'Completed' | 'My Requests'>('Ongoing');
+  const [activeTab, setActiveTab] = useState<'Ongoing' | 'Upcoming' | 'Completed' | 'My Requests' | 'Templates'>('Ongoing');
   const [searchQuery, setSearchQuery] = useState('');
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [campRequests, setCampRequests] = useState<CampRequest[]>([]);
@@ -243,10 +241,21 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
               </span>
             )}
           </button>
+          <button
+            onClick={() => setActiveTab('Templates')}
+            className={`px-5 py-2.5 rounded-xl text-sm font-semibold transition-all flex-1 sm:flex-none flex items-center justify-center space-x-1.5 ${
+              activeTab === 'Templates'
+                ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 shadow-[0_0_12px_rgba(34,211,238,0.1)]'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
+            }`}
+          >
+            <Eye className="w-4 h-4" />
+            <span>Templates</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-3">
-          {activeTab !== 'My Requests' && (
+          {activeTab !== 'My Requests' && activeTab !== 'Templates' && (
             <div className="relative w-full sm:w-52">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4" />
               <input 
@@ -317,16 +326,35 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
         </div>
       )}
 
+      {/* Templates Tab Content */}
+      {activeTab === 'Templates' && (
+        <AssessmentTemplatePreview
+          userRole={user.role}
+          userName={user.name}
+          title="Pre-Screening & Assessment Templates"
+        />
+      )}
+
       {/* Events Tab Content */}
-      {activeTab !== 'My Requests' && (
+      {activeTab !== 'My Requests' && activeTab !== 'Templates' && (
         <>
           {loading ? (
             <div className="text-center py-12 text-slate-400">Loading events...</div>
           ) : filteredEvents.length === 0 ? (
-            <div className="bg-slate-900/80 backdrop-blur-xl p-12 rounded-2xl border border-slate-800 text-center">
-              <Calendar className="w-12 h-12 text-slate-600 mx-auto mb-4" />
-              <p className="text-slate-400">No {activeTab.toLowerCase()} events found.</p>
-              {searchQuery && <p className="text-slate-500 text-sm mt-1">Try adjusting your search query.</p>}
+            <div className="bg-slate-900/80 backdrop-blur-xl p-12 rounded-2xl border border-slate-800 text-center space-y-4">
+              <Calendar className="w-12 h-12 text-slate-600 mx-auto" />
+              <div>
+                <p className="text-slate-400">No {activeTab.toLowerCase()} events found.</p>
+                {searchQuery && <p className="text-slate-500 text-sm mt-1">Try adjusting your search query.</p>}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('Templates')}
+                className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-400 border border-cyan-500/30 text-xs font-bold transition-all"
+              >
+                <Eye className="w-4 h-4" />
+                <span>View Screening &amp; Assessment Templates</span>
+              </button>
             </div>
           ) : (
             <div className="space-y-3">
@@ -475,9 +503,8 @@ function RosterManagement({ user, eventId, event }: { user: User; eventId: numbe
 
   // Real-time Socket.IO listener for live roster updates
   useEffect(() => {
-    if (!io) return;
     try {
-      const socket = io.connect(window.location.origin, { transports: ['websocket', 'polling'] });
+      const socket = io(window.location.origin, { transports: ['websocket', 'polling'] });
       const refresh = (data: any) => {
         if (!data.event_id || data.event_id === eventId) fetchStudents();
       };
@@ -803,7 +830,7 @@ function RosterManagement({ user, eventId, event }: { user: User; eventId: numbe
                         </button>
                       </div>
                       <div className="space-y-1 text-xs text-slate-300">
-                        <p><span className="text-slate-500">Doctor:</span> {rec.doctor_id}</p>
+                        <p><span className="text-slate-500">Doctor:</span> {rec.doctor_name || rec.doctor_id || '—'}</p>
                         {d.clinicalFindings && <p><span className="text-slate-500">Findings:</span> {d.clinicalFindings}</p>}
                         {d.diagnosis && <p><span className="text-slate-500">Dx:</span> {d.diagnosis}</p>}
                         {(d.medicines || []).length > 0 && (
@@ -1023,7 +1050,7 @@ function ProgressTracking({ eventId }: { eventId: number }) {
                     <React.Fragment key={rec.record_id}>
                       <tr className="hover:bg-slate-800/30 transition-colors">
                         <td className="px-5 py-3 text-white font-medium">{rec.student_name}</td>
-                        <td className="px-5 py-3 text-violet-400">{rec.doctor_id}</td>
+                        <td className="px-5 py-3 text-violet-400" title={rec.doctor_id || undefined}>{rec.doctor_name || rec.doctor_id || '—'}</td>
                         <td className="px-5 py-3">
                           <button onClick={() => assessment === 'Referred' && setExpandedReferral(isExpanded ? null : rec.record_id)}
                             className={`px-3 py-1 rounded-full text-xs font-bold border ${badgeStyle} inline-flex items-center space-x-1`}>
@@ -1377,7 +1404,7 @@ function SchoolPreviousRecordsModal({ student, schoolId, eventId, onClose }: {
                                   {statusLabel(d.status)}
                                 </span>
                               )}
-                              <span className="text-[10px] text-slate-500">{r.doctor_id}</span>
+                              <span className="text-[10px] text-slate-500">{r.doctor_name || r.doctor_id || '—'}</span>
                             </div>
                           </div>
                           {d.clinicalFindings && <p className="text-[11px] text-slate-300 mt-1"><span className="text-slate-500 font-medium">Findings:</span> {d.clinicalFindings}</p>}

@@ -18,16 +18,18 @@ def init_db():
         # Override the sqlalchemy.url with the environment variable if present
         db_url = os.environ.get("DATABASE_URL")
         if db_url:
-            # Reformat postgres:// to postgresql:// for SQLAlchemy/Alembic if needed
+            # Reformat postgres:// or postgresql:// to postgresql+psycopg2:// for SQLAlchemy 2.1+
             if db_url.startswith("postgres://"):
-                db_url = db_url.replace("postgres://", "postgresql://", 1)
+                db_url = db_url.replace("postgres://", "postgresql+psycopg2://", 1)
+            elif db_url.startswith("postgresql://"):
+                db_url = db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
             alembic_cfg.set_main_option("sqlalchemy.url", db_url)
         
         # Run migrations to the latest version ('head')
         alembic.command.upgrade(alembic_cfg, "head")
         logger.info("Database migrations completed successfully.")
     except Exception as e:
-        logger.error(f"Failed to run database migrations: {e}")
+        logger.exception(f"Failed to run database migrations: {e}")
         # We continue to let the server start, but it might fail on first query
         # if the schema is not ready.
 

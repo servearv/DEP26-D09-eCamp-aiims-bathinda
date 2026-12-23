@@ -40,12 +40,34 @@ export default function App() {
     return 'light';
   });
 
-  // Restore session on mount
+  // Restore session on mount & refresh when window regains focus (reflects role changes/deactivation)
   useEffect(() => {
     fetch('/api/session').then(r => r.json()).then(data => {
       if (data.success) setUser(data.user);
     }).catch(() => {}).finally(() => setCheckingSession(false));
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const syncSession = () => {
+      fetch('/api/session')
+        .then(r => (r.ok ? r.json() : { success: false }))
+        .then(data => {
+          if (data.success && data.user) {
+            setUser(prev =>
+              prev && (prev.role !== data.user.role || prev.name !== data.user.name || prev.username !== data.user.username)
+                ? data.user
+                : prev,
+            );
+          } else if (data.success === false) {
+            setUser(null);
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('focus', syncSession);
+    return () => window.removeEventListener('focus', syncSession);
+  }, [user?.username]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);

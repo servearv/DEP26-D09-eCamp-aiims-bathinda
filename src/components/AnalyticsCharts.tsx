@@ -151,11 +151,20 @@ const DEPT_LABELS: Record<string, string> = {
   ...Object.fromEntries(SPECIALTIES.map(s => [s.key, s.label])),
   Community_Medicine: 'Community Med.',
   OBGYN: 'OBGYN',
+  Other: 'Other',
 };
 
 type AssessKey = 'N' | 'O' | 'R';
 
 interface DeptTally { N: number; O: number; R: number; total: number }
+
+function normalizeAssessStatus(raw: unknown): AssessKey | '' {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'N' || s === 'NORMAL') return 'N';
+  if (s === 'O' || s === 'OBSERVATION') return 'O';
+  if (s === 'R' || s === 'REFERRED' || s === 'REFERRAL') return 'R';
+  return '';
+}
 
 export function DepartmentBreakdownChart({ records }: { records: any[] }) {
   const [hoveredDept, setHoveredDept] = useState<string | null>(null);
@@ -167,10 +176,10 @@ export function DepartmentBreakdownChart({ records }: { records: any[] }) {
     const cat = rec.category || 'Other';
     if (!deptMap[cat]) deptMap[cat] = { N: 0, O: 0, R: 0, total: 0 };
     try {
-      const d = JSON.parse(rec.json_data);
+      const d = typeof rec.json_data === 'string' ? JSON.parse(rec.json_data) : (rec.json_data || {});
       // Exam forms write `status`; older records may use `assessment`
-      const a = (d.status || d.assessment) as string;
-      if (a === 'N' || a === 'O' || a === 'R') {
+      const a = normalizeAssessStatus(d?.status || d?.assessment);
+      if (a) {
         deptMap[cat][a]++;
         deptMap[cat].total++;
       }

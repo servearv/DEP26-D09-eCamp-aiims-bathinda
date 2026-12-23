@@ -501,9 +501,12 @@ def api_student_all_records(student_id):
         gen = cur.fetchone()
 
         cur.execute(
-            "SELECT category, json_data, timestamp, doctor_id "
-            "FROM Health_Records WHERE student_id = %s AND event_id = %s "
-            "ORDER BY timestamp DESC",
+            "SELECT hr.category, hr.json_data, hr.timestamp, hr.doctor_id, "
+            "COALESCE(NULLIF(hr.doctor_name, ''), u.name, hr.doctor_id) AS doctor_name "
+            "FROM Health_Records hr "
+            "LEFT JOIN Users u ON u.username = hr.doctor_id "
+            "WHERE hr.student_id = %s AND hr.event_id = %s "
+            "ORDER BY hr.timestamp DESC",
             (student_id, int(event_id)),
         )
         records = cur.fetchall()
@@ -601,8 +604,10 @@ def api_student_previous_records():
             # Get health records for this student
             cur.execute("""
                 SELECT hr.record_id, hr.category, hr.json_data, hr.timestamp, hr.doctor_id,
+                       COALESCE(NULLIF(hr.doctor_name, ''), u.name, hr.doctor_id) AS doctor_name,
                        hr.event_id
                 FROM Health_Records hr
+                LEFT JOIN Users u ON u.username = hr.doctor_id
                 WHERE hr.student_id = %s
                 ORDER BY hr.timestamp DESC
             """, (sid,))

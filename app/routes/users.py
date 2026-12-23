@@ -43,29 +43,36 @@ def api_change_display_name():
         old_user = cur.fetchone()
         if old_user:
             u_dict = row_to_dict(old_user)
-            # 1. Insert new user record
+            # Clear email on the old row first inside this transaction so idx_users_email doesn't collide
+            cur.execute("UPDATE Users SET email = NULL WHERE username = %s", (old_username,))
+            # 1. Insert new user record preserving all fields including email
             cur.execute(
-                "INSERT INTO Users (username, password, name, role, designation, specialization) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
-                (new_username, u_dict.get('password'), u_dict.get('name'),
-                 u_dict.get('role'), u_dict.get('designation', ''),
-                 u_dict.get('specialization', ''))
+                "INSERT INTO Users (username, password, email, name, role, designation, specialization, is_active, deleted_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    new_username,
+                    u_dict.get('password'),
+                    u_dict.get('email'),
+                    u_dict.get('name'),
+                    u_dict.get('role'),
+                    u_dict.get('designation', ''),
+                    u_dict.get('specialization', ''),
+                    u_dict.get('is_active', True),
+                    u_dict.get('deleted_at', ''),
+                ),
             )
 
         # 2. Update username references in all related tables
         for table, col in [
-            ("Event_Volunteers", "username"), ("Event_Staff", "username"),
+            ("Event_Volunteers", "username"),
             ("Audit_Logs", "user_id"), ("Health_Records", "doctor_id"),
             ("Schools", "poc_username"), ("Events", "created_by"),
             ("Students", "added_by"),
         ]:
-            try:
-                cur.execute(
-                    f"UPDATE {table} SET {col} = %s WHERE {col} = %s",
-                    (new_username, old_username),
-                )
-            except Exception:
-                logger.exception(f"Failed to update {table}.{col} during username change")
+            cur.execute(
+                f"UPDATE {table} SET {col} = %s WHERE {col} = %s",
+                (new_username, old_username),
+            )
 
         # 3. Safely delete the old username record
         if old_user:
@@ -177,9 +184,10 @@ def api_register_user():
     with get_db_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-        # Check email uniqueness
+        # Check email uniqueness among active users
         cur.execute(
-            "SELECT username FROM Users WHERE email = %s", (email,)
+            "SELECT username FROM Users WHERE LOWER(email) = LOWER(%s) AND COALESCE(is_active, TRUE) = TRUE",
+            (email,),
         )
         existing = cur.fetchone()
         if existing:
