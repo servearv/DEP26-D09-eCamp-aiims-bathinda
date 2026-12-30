@@ -36,10 +36,11 @@ export function DentitionDiagram({
 
   const isSelected = (toothNumber: number) => selectedTeeth.includes(toothNumber);
 
-  const ToothButton = ({ toothNumber }: { toothNumber: number }) => {
+  const renderTooth = (toothNumber: number) => {
     const selected = isSelected(toothNumber);
     return (
       <button
+        key={toothNumber}
         type="button"
         onClick={() => handleToothClick(toothNumber)}
         disabled={disabled}
@@ -69,26 +70,22 @@ export function DentitionDiagram({
         <span className="text-xs">Click teeth to mark as affected</span>
       </div>
 
-      <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4 space-y-4">
+      <div className="overflow-x-auto bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4 space-y-4">
         {/* Upper Jaw */}
         <div className="space-y-2">
           <div className="text-center">
             <span className="text-xs font-semibold text-[#9CA3AF] uppercase tracking-wider">Upper Jaw</span>
           </div>
-          <div className="flex justify-center space-x-1">
+          <div className="flex min-w-max justify-center space-x-1">
             {/* Upper Right */}
             <div className="flex space-x-1">
-              {upperRight.map(tooth => (
-                <ToothButton key={tooth} toothNumber={tooth} />
-              ))}
+              {upperRight.map(renderTooth)}
             </div>
             {/* Midline separator */}
             <div className="w-1 bg-[#E5E7EB] mx-1"></div>
             {/* Upper Left */}
             <div className="flex space-x-1">
-              {upperLeft.map(tooth => (
-                <ToothButton key={tooth} toothNumber={tooth} />
-              ))}
+              {upperLeft.map(renderTooth)}
             </div>
           </div>
         </div>
@@ -98,20 +95,16 @@ export function DentitionDiagram({
 
         {/* Lower Jaw */}
         <div className="space-y-2">
-          <div className="flex justify-center space-x-1">
+          <div className="flex min-w-max justify-center space-x-1">
             {/* Lower Right */}
             <div className="flex space-x-1">
-              {lowerRight.map(tooth => (
-                <ToothButton key={tooth} toothNumber={tooth} />
-              ))}
+              {lowerRight.map(renderTooth)}
             </div>
             {/* Midline separator */}
             <div className="w-1 bg-[#E5E7EB] mx-1"></div>
             {/* Lower Left */}
             <div className="flex space-x-1">
-              {lowerLeft.map(tooth => (
-                <ToothButton key={tooth} toothNumber={tooth} />
-              ))}
+              {lowerLeft.map(renderTooth)}
             </div>
           </div>
           <div className="text-center">

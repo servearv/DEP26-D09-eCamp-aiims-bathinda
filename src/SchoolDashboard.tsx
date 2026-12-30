@@ -1,17 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import { useScreeningStats } from './hooks/useScreeningStats';
 import { io } from 'socket.io-client';
 import {
   Calendar, Users, Plus, X, Check, ChevronRight, ArrowRight,
   Upload, Download, FileText, Activity, UserPlus, Search,
   ChevronDown, AlertTriangle, BarChart3, ClipboardList, Printer,
-  Bell, ClipboardCheck, Loader2, AlertCircle, History, Eye
+  Bell, ClipboardCheck, Loader2, AlertCircle, History
 } from 'lucide-react';
 import GeneralInfoForm from './GeneralInfoForm';
 import AnalyticsPanel from './components/AnalyticsCharts';
 import { AddStudentModal, CSVUploadPanel } from './components/StudentModals';
 import DownloadDataButton from './components/DownloadDataButton';
-import AssessmentTemplatePreview from './components/AssessmentTemplatePreview';
 import { printSlips, fetchSlips, openPrintWindow } from './lib/printSlip';
 import { specialtyLabel } from './constants/specialties';
 
@@ -139,7 +139,7 @@ export default function SchoolDashboard({ user }: { user: User }) {
 function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventData) => void }) {
   const [events, setEvents] = useState<EventData[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'Ongoing' | 'Upcoming' | 'Completed' | 'My Requests' | 'Templates'>('Ongoing');
+  const [activeTab, setActiveTab] = useState<'Ongoing' | 'Upcoming' | 'Completed' | 'My Requests'>('Ongoing');
   const [searchQuery, setSearchQuery] = useState('');
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [campRequests, setCampRequests] = useState<CampRequest[]>([]);
@@ -149,7 +149,7 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
   useEffect(() => {
     fetch(`/api/events/school?username=${encodeURIComponent(user.username)}`)
       .then(r => r.json())
-      .then(data => { setEvents(data); setLoading(false); })
+      .then(data => { setEvents(Array.isArray(data) ? data : []); setLoading(false); })
       .catch(() => setLoading(false));
   }, [user.username]);
 
@@ -158,6 +158,7 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
     fetch(`/api/camp-requests/school?username=${encodeURIComponent(user.username)}`)
       .then(r => r.json())
       .then(data => {
+        if (!Array.isArray(data)) throw new Error("Invalid camp requests");
         setCampRequests(data);
         setPendingCount(data.filter((r: CampRequest) => r.status === 'Pending').length);
         setRequestsLoading(false);
@@ -197,7 +198,7 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
   };
 
   const filteredEvents = events.filter(e => {
-    const matchesSearch = e.school_name.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = (e.school_name || '').toLowerCase().includes(searchQuery.toLowerCase());
     if (activeTab === 'My Requests') return false;
     const eventTag = computeTag(e);
     return matchesSearch && eventTag === activeTab;
@@ -241,21 +242,10 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
               </span>
             )}
           </button>
-          <button
-            onClick={() => setActiveTab('Templates')}
-            className={`px-5 py-2.5 rounded-xl text-sm font-semibold transition-all flex-1 sm:flex-none flex items-center justify-center space-x-1.5 ${
-              activeTab === 'Templates'
-                ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 shadow-[0_0_12px_rgba(34,211,238,0.1)]'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
-            }`}
-          >
-            <Eye className="w-4 h-4" />
-            <span>Templates</span>
-          </button>
         </div>
 
         <div className="flex items-center gap-3">
-          {activeTab !== 'My Requests' && activeTab !== 'Templates' && (
+          {activeTab !== 'My Requests' && (
             <div className="relative w-full sm:w-52">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4" />
               <input 
@@ -326,17 +316,8 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
         </div>
       )}
 
-      {/* Templates Tab Content */}
-      {activeTab === 'Templates' && (
-        <AssessmentTemplatePreview
-          userRole={user.role}
-          userName={user.name}
-          title="Pre-Screening & Assessment Templates"
-        />
-      )}
-
       {/* Events Tab Content */}
-      {activeTab !== 'My Requests' && activeTab !== 'Templates' && (
+      {activeTab !== 'My Requests' && (
         <>
           {loading ? (
             <div className="text-center py-12 text-slate-400">Loading events...</div>
@@ -347,14 +328,6 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
                 <p className="text-slate-400">No {activeTab.toLowerCase()} events found.</p>
                 {searchQuery && <p className="text-slate-500 text-sm mt-1">Try adjusting your search query.</p>}
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('Templates')}
-                className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-400 border border-cyan-500/30 text-xs font-bold transition-all"
-              >
-                <Eye className="w-4 h-4" />
-                <span>View Screening &amp; Assessment Templates</span>
-              </button>
             </div>
           ) : (
             <div className="space-y-3">
@@ -513,7 +486,7 @@ function RosterManagement({ user, eventId, event }: { user: User; eventId: numbe
       socket.on('exam_saved', refresh);
       return () => { socket.disconnect(); };
     } catch {}
-  }, [eventId]);
+  }, [eventId, searchQuery, statusFilter, classFilter, sectionFilter, genderFilter]);
 
   const toggleAbsent = async (studentId: number, currentStatus: string) => {
     const newStatus = currentStatus === 'Absent' ? 'Pending Examination' : 'Absent';
@@ -875,7 +848,6 @@ function RosterManagement({ user, eventId, event }: { user: User; eventId: numbe
 // ██ OPTION B: PROGRESS TRACKING
 // ════════════════════════════════════════
 function ProgressTracking({ eventId }: { eventId: number }) {
-  const [stats, setStats] = useState<EventStats | null>(null);
   const [expandedReferral, setExpandedReferral] = useState<number | null>(null);
   const [classFilter, setClassFilter] = useState('');
   const [sectionFilter, setSectionFilter] = useState('');
@@ -884,22 +856,17 @@ function ProgressTracking({ eventId }: { eventId: number }) {
   const CLASSES_PT = ['Nursery', 'LKG', 'UKG', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
   const SECTIONS_PT = ['A', 'B', 'C', 'D', 'E'];
 
-  useEffect(() => {
-    const params = new URLSearchParams();
-    if (classFilter) params.set('student_class', classFilter);
-    if (sectionFilter) params.set('section', sectionFilter);
-    if (genderFilter) params.set('gender', genderFilter);
-    const qs = params.toString();
-    fetch(`/api/events/${eventId}/stats${qs ? '?' + qs : ''}`)
-      .then(r => r.json())
-      .then(setStats)
-      .catch(e => {
-        console.error("Error fetching stats:", e);
-        setStats({ total_students: 0, screened: 0, normal: 0, observation: 0, referred: 0, absent: 0, records: [], staff: [] });
-      });
-  }, [eventId, classFilter, sectionFilter, genderFilter]);
+  const { stats, statsLoading, statsError, fetchStats } = useScreeningStats<EventStats>(
+    eventId, classFilter, sectionFilter, genderFilter,
+  );
+  const warning = statsError && (
+    <p role="alert" className="text-amber-300 text-sm">
+      Could not refresh screening data. {stats && 'Showing the last successful results.'}{' '}
+      <button onClick={fetchStats} disabled={statsLoading} className="underline">Retry</button>
+    </p>
+  );
 
-  if (!stats) return <div className="text-center py-8 text-slate-400">Loading statistics...</div>;
+  if (!stats) return warning || <div className="text-center py-8 text-slate-400">Loading statistics...</div>;
 
   type DeptCounts = { N: number; O: number; R: number };
   const deptEntries = Object.entries(stats.dept_breakdown || {}).sort((a, b) => a[0].localeCompare(b[0])) as [string, DeptCounts][];
@@ -931,12 +898,16 @@ function ProgressTracking({ eventId }: { eventId: number }) {
             <button onClick={() => { setClassFilter(''); setSectionFilter(''); setGenderFilter(''); }}
               className="text-xs text-red-400 underline">Clear</button>
           )}
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-3">
+            <button onClick={fetchStats} disabled={statsLoading} className="text-sm text-cyan-300">
+              {statsLoading ? 'Refreshing...' : 'Refresh'}
+            </button>
             <DownloadDataButton eventId={eventId} filters={{ student_class: classFilter, section: sectionFilter, gender: genderFilter }} />
           </div>
         </div>
       </div>
 
+      {warning}
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         <StatCard label="Total Students" value={stats.total_students} color="text-violet-400" />
@@ -1030,8 +1001,8 @@ function ProgressTracking({ eventId }: { eventId: number }) {
                   let assessment = '—';
                   let referralDepts: string[] = [];
                   try {
-                    const d = JSON.parse(rec.json_data);
-                    const st = d.status || d.assessment;
+                    const d = typeof rec.json_data === 'string' ? JSON.parse(rec.json_data) : rec.json_data;
+                    const st = rec.assessment_code || d.status || d.assessment;
                     assessment = st === 'N' ? 'Normal' : st === 'O' ? 'Observation' : st === 'R' ? 'Referred' : '—';
                     if (d.referralDepts) referralDepts = d.referralDepts;
                   } catch {}

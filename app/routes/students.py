@@ -12,6 +12,7 @@ import psycopg2
 import psycopg2.extras
 
 from app.db import get_db_conn
+from app.screening import assessment_code
 from app.helpers import row_to_dict, rows_to_list, normalize_date
 from app.services.audit import log_audit
 from app.helpers import login_required
@@ -307,18 +308,19 @@ def api_students_search():
                hr.latest_record_json
         FROM Students s
         LEFT JOIN (
-            SELECT student_id,
+            SELECT student_id, event_id,
                    COUNT(*) AS hr_count,
                    STRING_AGG(DISTINCT category, ',') AS examined_categories,
                    (
                        SELECT json_data
                        FROM Health_Records hr2
                        WHERE hr2.student_id = Health_Records.student_id
-                       ORDER BY timestamp DESC LIMIT 1
+                         AND hr2.event_id = Health_Records.event_id
+                       ORDER BY timestamp DESC, record_id DESC LIMIT 1
                    ) AS latest_record_json
             FROM Health_Records
-            GROUP BY student_id
-        ) hr ON s.student_id = hr.student_id
+            GROUP BY student_id, event_id
+        ) hr ON s.student_id = hr.student_id AND s.event_id = hr.event_id
         WHERE 1=1 {where}
         ORDER BY s.name
     """
@@ -332,14 +334,7 @@ def api_students_search():
 
     # Post-process for assessment parsing
     for r in results:
-        r['assessment'] = ''
-        json_str = r.get('latest_record_json') or r.get('latest_assessment')
-        if json_str:
-            try:
-                d = json.loads(json_str)
-                r['assessment'] = d.get('status', '') or d.get('assessment', '')
-            except Exception:
-                pass
+        r['assessment'] = assessment_code(r.get('latest_record_json') or r.get('latest_assessment'))
 
     # Post-filter
     if examined == '1':

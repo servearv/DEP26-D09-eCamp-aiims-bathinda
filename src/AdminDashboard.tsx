@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { io } from 'socket.io-client';
+import { useScreeningStats } from './hooks/useScreeningStats';
 import {
   Calendar, Users, UserPlus, Search, Plus, X, Check,
   MapPin, Phone, Mail, Clock, Tag, ChevronDown, ChevronRight,
@@ -196,8 +196,9 @@ export default function AdminDashboard({ user }: { user: User }) {
           )}
         </button>
         <button
+          aria-pressed={activeTab === 'templates'}
           onClick={() => setActiveTab('templates')}
-          className={`flex items-center space-x-2 px-4 py-3 rounded-xl text-sm font-medium transition-all flex-1 justify-center min-w-0 ${activeTab === 'templates'
+          className={`template-entry flex items-center space-x-2 px-4 py-3 rounded-xl text-sm font-medium transition-all flex-1 justify-center min-w-0 ${activeTab === 'templates'
               ? 'bg-gradient-to-r from-cyan-500/20 to-blue-600/20 text-cyan-400 border border-cyan-500/30 shadow-[0_0_12px_rgba(34,211,238,0.1)]'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
             }`}
@@ -489,7 +490,6 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
   eventId: number; event: EventData; user: User; onRefresh: () => void;
 }) {
   const [activeSection, setActiveSection] = useState<'details' | 'students' | 'records'>('details');
-  const [stats, setStats] = useState<EventStats | null>(null);
 
   // Students tab state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -505,40 +505,15 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
   const [recClassFilter, setRecClassFilter] = useState('');
   const [recSectionFilter, setRecSectionFilter] = useState('');
   const [recGenderFilter, setRecGenderFilter] = useState('');
-  const [statsLoading, setStatsLoading] = useState(false);
-
-  const fetchStats = () => {
-    setStatsLoading(true);
-    const params = new URLSearchParams();
-    if (recClassFilter) params.set('student_class', recClassFilter);
-    if (recSectionFilter) params.set('section', recSectionFilter);
-    if (recGenderFilter) params.set('gender', recGenderFilter);
-    const qs = params.toString();
-    fetch(`/api/events/${eventId}/stats${qs ? '?' + qs : ''}`)
-      .then(r => r.json())
-      .then(setStats)
-      .finally(() => setStatsLoading(false));
-  };
-
-  useEffect(() => {
-    if (activeSection === 'records') {
-      fetchStats();
-    }
-  }, [activeSection, eventId, recClassFilter, recSectionFilter, recGenderFilter]);
-
-  useEffect(() => {
-    if (activeSection !== 'records') return;
-    try {
-      const socket = io(window.location.origin, { transports: ['websocket', 'polling'] });
-      const refresh = (data: any) => {
-        if (!data?.event_id || data.event_id === eventId) fetchStats();
-      };
-      socket.on('exam_saved', refresh);
-      socket.on('student_created', refresh);
-      socket.on('students_bulk_created', refresh);
-      return () => { socket.disconnect(); };
-    } catch { }
-  }, [activeSection, eventId, recClassFilter, recSectionFilter, recGenderFilter]);
+  const { stats, statsLoading, statsError, fetchStats } = useScreeningStats<EventStats>(
+    eventId, recClassFilter, recSectionFilter, recGenderFilter, activeSection === 'records',
+  );
+  const warning = statsError && (
+    <p role="alert" className="text-amber-300 text-sm">
+      Could not refresh screening data. {stats && 'Showing the last successful results.'}{' '}
+      <button onClick={fetchStats} disabled={statsLoading} className="underline">Retry</button>
+    </p>
+  );
 
   const fetchStudentList = () => {
     setStudentsLoading(true);
@@ -751,6 +726,7 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
         )}
 
         {/* CAMP RECORDS (with Active Volunteers at top) */}
+        {activeSection === 'records' && warning}
         {activeSection === 'records' && (
           stats ? (
             <div className="space-y-4">
@@ -844,8 +820,8 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
                       {stats.records.map((rec: any) => {
                         let assessment = '—';
                         try {
-                          const d = JSON.parse(rec.json_data);
-                          const st = d.status || d.assessment;
+                          const d = typeof rec.json_data === 'string' ? JSON.parse(rec.json_data) : rec.json_data;
+                          const st = rec.assessment_code || d.status || d.assessment;
                           assessment = st === 'N' ? 'Normal' : st === 'O' ? 'Observation' : st === 'R' ? 'Referred' : '—';
                         } catch { }
                         const assessColor = assessment === 'Normal' ? 'text-emerald-400' : assessment === 'Referred' ? 'text-red-400' : assessment === 'Observation' ? 'text-amber-400' : 'text-slate-400';
@@ -869,7 +845,7 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
                 </div>
               )}
             </div>
-          ) : (
+          ) : !statsError && (
             <p className="text-slate-400 text-sm text-center py-6">Loading...</p>
           )
         )}
@@ -1316,7 +1292,7 @@ function ManageUsersList() {
   const handleDelete = async (username: string) => {
     if (!window.confirm(`Remove user ${username}?\n\nTheir login access will be revoked, while all their existing examination records and attribution will be preserved.`)) return;
     try {
-      const res = await fetch(`/api/admin/users/${username}`, { method: 'DELETE' });
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(username)}`, { method: 'DELETE' });
       const data = await res.json();
       if (data.success) {
         fetchUsers();

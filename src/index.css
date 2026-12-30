@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./assessment-preview.css";
 
 html,
 body {

@@ -30,6 +30,7 @@ export default function AssessmentTemplatePreview({ userRole, userName, onBack, 
     ? (userRole === 'Other' ? 'Community_Medicine' : userRole)
     : 'PRE_SCREENING';
 
+  const [resetVersion, setResetVersion] = useState(0);
   const [selectedTab, setSelectedTab] = useState<TemplateKey>(defaultTemplate);
   const [previewDataByDept, setPreviewDataByDept] = useState<Record<string, any>>({});
   const [checkedSymptoms, setCheckedSymptoms] = useState<string[]>([]);
@@ -42,6 +43,7 @@ export default function AssessmentTemplatePreview({ userRole, userName, onBack, 
   };
 
   const handleResetPreview = () => {
+    setResetVersion(v => v + 1);
     if (selectedTab === 'PRE_SCREENING') {
       setCheckedSymptoms([]);
       setSampleHeight('');
@@ -65,7 +67,7 @@ export default function AssessmentTemplatePreview({ userRole, userName, onBack, 
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-5 animate-in fade-in duration-300">
+    <div className="assessment-preview mx-auto w-full min-w-0 max-w-6xl space-y-5 animate-in fade-in duration-300">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -110,9 +112,10 @@ export default function AssessmentTemplatePreview({ userRole, userName, onBack, 
       </div>
 
       {/* Template Switcher */}
-      <div className="flex flex-wrap gap-2 bg-slate-900/80 backdrop-blur-xl p-2 rounded-2xl border border-slate-800">
+      <div className="template-tabs flex flex-wrap gap-2 bg-slate-900/80 backdrop-blur-xl p-2 rounded-2xl border border-slate-800">
         <button
           type="button"
+          aria-pressed={selectedTab === 'PRE_SCREENING'}
           onClick={() => setSelectedTab('PRE_SCREENING')}
           className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all border ${
             selectedTab === 'PRE_SCREENING'
@@ -131,6 +134,7 @@ export default function AssessmentTemplatePreview({ userRole, userName, onBack, 
             <button
               key={spec.key}
               type="button"
+              aria-pressed={active}
               onClick={() => setSelectedTab(spec.key)}
               className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all border ${
                 active
@@ -291,7 +295,7 @@ export default function AssessmentTemplatePreview({ userRole, userName, onBack, 
             </span>
           </div>
 
-          <div className="rounded-lg border border-[#E5E7EB] bg-white p-6">
+          <div key={selectedTab + resetVersion} className="rounded-lg border border-[#E5E7EB] bg-white p-6">
             <SpecialistExamForm
               category={selectedTab}
               data={currentExamData}

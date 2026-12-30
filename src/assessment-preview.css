@@ -1,0 +1,81 @@
+/* Preview-only overrides. The same forms are used for live examinations. */
+html[data-theme="light"] .template-tabs button {
+  background-color: white !important;
+  color: #334155 !important;
+  border-color: #cbd5e1 !important;
+}
+html[data-theme="light"] .template-tabs button:hover,
+html[data-theme="light"] .template-tabs button[aria-pressed="true"] {
+  color: #075985 !important;
+  border-color: #0284c7 !important;
+}
+html[data-theme="light"] .template-tabs button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px #0284c7;
+}
+html[data-theme="light"] .template-entry[aria-pressed="true"],
+html[data-theme="light"] .assessment-preview :is(.text-cyan-300,.text-cyan-400) {
+  color: #075985;
+}
+html[data-theme="light"] .assessment-preview .clinical-workstation :is(
+  [class~="text-[#9CA3AF]"],[class~="text-[#6B7280]"],[class~="text-[#D1D5DB]"]) {
+  color: #475569;
+}
+html[data-theme="light"] .assessment-preview .clinical-workstation .text-white {
+  color: white !important;
+}
+html[data-theme="light"] .assessment-preview [class~="bg-[#EF4444]"] {
+  background-color: #b91c1c;
+}
+html[data-theme="light"] .assessment-preview ::placeholder {
+  color: #64748b;
+}
+
+html[data-theme="dark"] .assessment-preview {
+  color-scheme: dark;
+  & .clinical-workstation {
+    color: #f1f5f9;
+    border-color: #334155;
+    background: #0f172a !important;
+  }
+  & :is([class~="bg-[#F9FAFB]"],.bg-gray-50) { background-color: #101b30; }
+  & :is([class~="border-[#D1D5DB]"],.border-gray-200),
+  & tbody tr { border-color: #475569; }
+  & :is([class~="bg-[#D1D5DB]"],[class~="bg-[#E5E7EB]"]) { background-color: #475569; }
+  & .clinical-workstation :is([class~="text-[#4B5563]"],[class~="text-[#6B7280]"],[class~="text-[#9CA3AF]"],
+        .text-gray-400,.text-gray-600) { color: #cbd5e1 !important; }
+  & .clinical-workstation :is(input,textarea)::placeholder { color: #94a3b8 !important; }
+  & .clinical-workstation button[class~="bg-white"]:hover,
+  & [class~="hover:bg-white/80"]:hover { background-color: #334155 !important; }
+  & .clinical-workstation button:focus-visible { outline: 2px solid #7dd3fc; }
+
+  /* Selected complaints, laterality, symptoms and routine referrals. */
+  & [class~="bg-[#EFF6FF]"] { background-color: #17365c; }
+  & :is([class~="border-[#BFDBFE]"],[class~="border-[#2563EB]"]) { border-color: #60a5fa; }
+  & :is([class~="text-[#2563EB]"],[class~="text-[#1E3A8A]"],[class~="text-[#1E40AF]"],
+        [class~="text-[#1D4ED8]"]) { color: #bfdbfe; }
+
+  /* Pair each status with its own panel, selected tab and outline. */
+  & :is([class~="bg-[#F0FDF4]"],[class~="ring-[#BBF7D0]"]) {
+    background-color: #103b34 !important;
+    --tw-ring-color: #34d399;
+  }
+  & [class~="border-[#BBF7D0]"] { border-color: #34d399; }
+  & [class~="text-[#166534]"] { color: #86efac; }
+  & :is([class~="bg-[#FFFBEB]"],[class~="ring-[#FDE68A]"]) {
+    background-color: #352818 !important;
+    --tw-ring-color: #fbbf24;
+  }
+  & [class~="border-[#FDE68A]"] { border-color: #a16207; }
+  & :is([class~="text-[#B45309]"],[class~="text-[#92400E]"],.text-amber-600) {
+    color: #fcd34d;
+  }
+  & :is([class~="bg-[#FEF2F2]"],[class~="ring-[#FECACA]"]),
+  & [class~="hover:bg-[#FEF2F2]"]:hover {
+    background-color: #401f2b !important;
+    --tw-ring-color: #fb7185;
+  }
+  & [class~="border-[#FECACA]"] { border-color: #be5269; }
+  & :is([class~="text-[#991B1B]"],[class~="text-[#B91C1C]"],[class~="text-[#DC2626]"],
+        .text-red-500,.text-red-600) { color: #fda4af; }
+  & [class~="bg-[#EF4444]"] { background-color: #be123c; }
+}

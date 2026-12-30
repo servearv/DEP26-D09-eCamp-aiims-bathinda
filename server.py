@@ -30,8 +30,7 @@ def init_db():
         logger.info("Database migrations completed successfully.")
     except Exception as e:
         logger.exception(f"Failed to run database migrations: {e}")
-        # We continue to let the server start, but it might fail on first query
-        # if the schema is not ready.
+        raise
 
 
 if __name__ == "__main__":

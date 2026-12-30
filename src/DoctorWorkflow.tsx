@@ -42,36 +42,43 @@ function openIDB(): Promise<IDBDatabase> {
     req.onerror = () => reject(req.error);
   });
 }
-async function queueOffline(payload: any) {
+async function queueOperation<T>(operation: (store: IDBObjectStore) => IDBRequest<T>, mode: IDBTransactionMode = 'readonly'): Promise<T> {
   const db = await openIDB();
-  const tx = db.transaction(STORE, 'readwrite');
-  tx.objectStore(STORE).add({ ...payload, queued_at: Date.now() });
-}
-async function syncOfflineQueue() {
-  const db = await openIDB();
-  const tx = db.transaction(STORE, 'readwrite');
-  const store = tx.objectStore(STORE);
-  const all: any[] = await new Promise(r => { const req = store.getAll(); req.onsuccess = () => r(req.result); });
-  for (const item of all) {
-    try {
-      const { id, queued_at, ...payload } = item;
-      const res = await fetch('/api/health-records/exam', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-      });
-      if (res.ok) store.delete(id);
-    } catch { /* still offline */ }
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STORE, mode);
+      const request = operation(tx.objectStore(STORE));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
   }
 }
-async function getOfflineQueueCount(): Promise<number> {
-  try {
-    const db = await openIDB();
-    const tx = db.transaction(STORE, 'readonly');
-    return new Promise(r => {
-      const req = tx.objectStore(STORE).count();
-      req.onsuccess = () => r(req.result);
-      req.onerror = () => r(0);
+
+async function queueOffline(payload: any) {
+  await queueOperation(store => store.add({ ...payload, queued_at: Date.now() }), 'readwrite');
+}
+
+async function queuedFor(username: string) {
+  const rows = await queueOperation(store => store.getAll());
+  return rows.filter(row => row.doctor_id === username);
+}
+
+async function syncOfflineQueue(username: string) {
+  for (const item of await queuedFor(username)) {
+    const { id, queued_at, ...payload } = item;
+    const res = await fetch('/api/health-records/exam', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });
-  } catch { return 0; }
+    if (!res.ok || !(await res.json()).success) throw new Error('Sync failed');
+    // The original IndexedDB transaction has closed during the network request.
+    await queueOperation(store => store.delete(id), 'readwrite');
+  }
+}
+
+async function getOfflineQueueCount(username: string): Promise<number> {
+  try { return (await queuedFor(username)).length; } catch { return 0; }
 }
 
 function DomainProgressBar({ examinedCategories, gender }: { examinedCategories?: string; gender?: string }) {
@@ -262,7 +269,7 @@ function ActiveCampsDirectory({ user, onVolunteer, onPreviewTemplate }: { user: 
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState<number | null>(null);
   useEffect(() => {
-    fetch('/api/events/active').then(r => r.json()).then(data => { setCamps(data); setLoading(false); }).catch(() => setLoading(false));
+    fetch('/api/events/active').then(r => r.json()).then(data => { setCamps(Array.isArray(data) ? data : []); setLoading(false); }).catch(() => setLoading(false));
   }, []);
   const formatDate = (d: string) => {
     if (!d) return ''; const dt = new Date(d); if (isNaN(dt.getTime())) return d;
@@ -280,10 +287,10 @@ function ActiveCampsDirectory({ user, onVolunteer, onPreviewTemplate }: { user: 
   };
 
   const [searchQuery, setSearchQuery] = useState('');
-  const filteredCamps = camps.filter(c => c.school_name.toLowerCase().includes(searchQuery.toLowerCase()));
+  const filteredCamps = camps.filter(c => (c.school_name || '').toLowerCase().includes(searchQuery.toLowerCase()));
 
   return (
-    <div className="clinical-camps w-full max-w-7xl mx-auto px-4 md:px-8 py-8 space-y-6">
+    <div className="clinical-camps flex-1 min-h-0 overflow-y-auto w-full max-w-7xl mx-auto px-4 md:px-8 py-8 space-y-6">
       {/* Header Row */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 pt-2 border-b border-gray-100 pb-6">
         <div>
@@ -1165,7 +1172,7 @@ export default function DoctorWorkflow({ user }: { user: User }) {
   if (!selectedCampId) {
     if (previewTemplate) {
       return (
-        <div className="w-full px-4 md:px-8 py-6">
+        <div className="flex-1 min-h-0 overflow-y-auto bg-slate-950 px-4 md:px-8 py-6">
           <AssessmentTemplatePreview
             userRole={user.role}
             userName={user.name}
@@ -1204,7 +1211,7 @@ function ClinicalWorkflow({ user, campId, campName, campSchoolId, onBack }: {
   const [examData, setExamData] = useState<any>({ status: 'N' });
   const [hasSavedRecord, setHasSavedRecord] = useState(false);
   const [showFullRecord, setShowFullRecord] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'queued' | 'error'>('idle');
   const [online, setOnline] = useState(navigator.onLine);
   const [offlineCount, setOfflineCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -1214,30 +1221,32 @@ function ClinicalWorkflow({ user, campId, campName, campSchoolId, onBack }: {
 
   // Online/offline logic
   useEffect(() => {
-    const checkQueue = async () => setOfflineCount(await getOfflineQueueCount());
+    const checkQueue = async () => setOfflineCount(await getOfflineQueueCount(user.username));
     checkQueue();
     const on = async () => {
       setOnline(true);
       setSyncing(true);
-      try { await syncOfflineQueue(); } finally { setSyncing(false); }
+      try { await syncOfflineQueue(user.username); } catch { setSaveStatus('error'); } finally { setSyncing(false); }
       checkQueue();
     };
     const off = () => setOnline(false);
     window.addEventListener('online', on); window.addEventListener('offline', off);
     const intv = setInterval(checkQueue, 5000);
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); clearInterval(intv); };
-  }, []);
+  }, [user.username]);
 
   const handleManualSync = async () => {
     if (!online) return;
     setSyncing(true);
     setSaveStatus('saving');
     try {
-      await syncOfflineQueue();
-      setOfflineCount(await getOfflineQueueCount());
-    } finally {
-      setSyncing(false);
+      await syncOfflineQueue(user.username);
       setSaveStatus('idle');
+    } catch {
+      setSaveStatus('error');
+    } finally {
+      setOfflineCount(await getOfflineQueueCount(user.username));
+      setSyncing(false);
     }
   };
 
@@ -1325,14 +1334,19 @@ function ClinicalWorkflow({ user, campId, campName, campSchoolId, onBack }: {
       } else {
         await queueOffline(payload);
         isDirtyRef.current = false;
-        setHasSavedRecord(true);
-        markStudentExaminedLocally(studentObj.student_id);
-        setSaveStatus('saved');
+        setSaveStatus('queued');
         setTimeout(() => setSaveStatus('idle'), 2000);
         return true;
       }
     } catch {
-      await queueOffline(payload);
+      if (online) {
+        try {
+          await queueOffline(payload);
+          isDirtyRef.current = false;
+          setSaveStatus('queued');
+          return true;
+        } catch { /* Neither the server nor local storage accepted the exam. */ }
+      }
       setSaveStatus('error');
       return false;
     }
@@ -1344,13 +1358,14 @@ function ClinicalWorkflow({ user, campId, campName, campSchoolId, onBack }: {
       autosaveTimerRef.current = null;
     }
     if (selectedStudent && isDirtyRef.current) {
-      await saveExamForStudent(selectedStudent, examData);
+      return saveExamForStudent(selectedStudent, examData);
     }
+    return true;
   }, [selectedStudent, examData, saveExamForStudent]);
 
   // Load existing exam data when student selected
   const selectStudent = async (s: Student) => {
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
 
     setSelectedStudent({ ...s, event_id: campId });
     setSearchQuery('');
@@ -1395,7 +1410,7 @@ function ClinicalWorkflow({ user, campId, campName, campSchoolId, onBack }: {
   };
 
   const handleDone = async () => {
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     setSelectedStudent(null);
     setExamData({ status: 'N' });
     setHasSavedRecord(false);
@@ -1405,7 +1420,7 @@ function ClinicalWorkflow({ user, campId, campName, campSchoolId, onBack }: {
   };
 
   const handleBack = async () => {
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     try {
       await fetch(`/api/events/${campId}/volunteer`, {
         method: 'DELETE', headers: { 'Content-Type': 'application/json' },
@@ -1445,6 +1460,9 @@ function ClinicalWorkflow({ user, campId, campName, campSchoolId, onBack }: {
             <span className="flex items-center gap-1 text-xs text-[#16A34A]">
               <Check className="h-3.5 w-3.5" /><span>Saved</span>
             </span>
+          )}
+          {saveStatus === 'queued' && (
+            <span role="status" className="text-xs text-amber-700">Saved locally. Sync pending.</span>
           )}
           {saveStatus === 'error' && (
             <span className="flex items-center gap-1 text-xs text-[#DC2626]">

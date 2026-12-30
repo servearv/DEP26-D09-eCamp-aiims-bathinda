@@ -178,7 +178,7 @@ export function DepartmentBreakdownChart({ records }: { records: any[] }) {
     try {
       const d = typeof rec.json_data === 'string' ? JSON.parse(rec.json_data) : (rec.json_data || {});
       // Exam forms write `status`; older records may use `assessment`
-      const a = normalizeAssessStatus(d?.status || d?.assessment);
+      const a = normalizeAssessStatus(rec.assessment_code) || normalizeAssessStatus(d?.status) || normalizeAssessStatus(d?.assessment);
       if (a) {
         deptMap[cat][a]++;
         deptMap[cat].total++;
@@ -200,7 +200,7 @@ export function DepartmentBreakdownChart({ records }: { records: any[] }) {
           <h3 className="text-sm font-bold text-white">Department Screening</h3>
         </div>
         <div className="px-5 py-6 text-center">
-          <p className="text-slate-500 text-xs">No screening records yet. Charts will appear once doctors submit exams.</p>
+          <p className="text-slate-500 text-xs">{records.length ? 'Records received, but no assessment status was recognized.' : 'No screening records yet. Charts will appear once doctors submit exams.'}</p>
         </div>
       </div>
     );

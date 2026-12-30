@@ -12,6 +12,17 @@ from app.services.audit import log_audit
 logger = logging.getLogger('aiims.admin')
 bp = Blueprint('admin', __name__)
 
+def _preserve_attribution(cur, username, target):
+    # Fill missing historical names before changing the account.
+    snapshot_name = (target.get("name") or "").strip() or username
+    cur.execute(
+        "UPDATE Health_Records "
+        "SET doctor_name = %s WHERE doctor_id = %s "
+        "AND NULLIF(BTRIM(doctor_name), '') IS NULL",
+        (snapshot_name, username),
+    )
+
+
 @bp.route("/api/admin/users", methods=["GET"])
 def api_admin_list_users():
     sess_user = session.get("user")
@@ -46,21 +57,14 @@ def api_admin_delete_user(username):
             cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
             cur.execute(
                 "SELECT username, name, role, COALESCE(is_active, TRUE) AS is_active "
-                "FROM Users WHERE username = %s",
+                "FROM Users WHERE username = %s FOR UPDATE",
                 (username,),
             )
             target = cur.fetchone()
             if not target or not target["is_active"]:
                 return jsonify({"success": False, "message": "User not found"}), 404
 
-            # Preserve doctor attribution on existing Health_Records before deactivating
-            snapshot_name = (target.get("name") or "").strip() or username
-            cur.execute(
-                "UPDATE Health_Records "
-                "SET doctor_name = COALESCE(NULLIF(doctor_name, ''), %s) "
-                "WHERE doctor_id = %s",
-                (snapshot_name, username),
-            )
+            _preserve_attribution(cur, username, target)
 
             # Deactivate future/ongoing camp volunteer entries while preserving completed camp staff history
             cur.execute("""
@@ -123,7 +127,7 @@ def api_admin_update_user_role(username):
             cur.execute(
                 "SELECT username, email, role, name, designation, specialization, "
                 "COALESCE(is_active, TRUE) AS is_active "
-                "FROM Users WHERE username = %s",
+                "FROM Users WHERE username = %s FOR UPDATE",
                 (username,),
             )
             target = cur.fetchone()
@@ -160,6 +164,8 @@ def api_admin_update_user_role(username):
                             now,
                         ),
                     )
+
+            _preserve_attribution(cur, username, target)
 
             # Update User role & specialization (Health_Records.category & doctor_id stay intact)
             cur.execute(

@@ -1,5 +1,5 @@
 import logging
-import json
+from app.screening import summarize_screening
 from flask import Blueprint, request, jsonify, current_app, session
 from datetime import datetime
 import psycopg2
@@ -266,6 +266,7 @@ def api_event_volunteers(event_id):
 
 
 @bp.route("/api/events/<int:event_id>/stats")
+@login_required
 def api_event_stats(event_id):
     # Optional filters
     student_class = request.args.get("student_class", "").strip()
@@ -289,6 +290,17 @@ def api_event_stats(event_id):
     with get_db_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         
+        cur.execute("""
+            SELECT 1 FROM Users u
+            WHERE u.username = %s AND u.is_active
+              AND (u.role = 'Admin' OR (u.role = 'School POC' AND EXISTS (
+                SELECT 1 FROM Schools sc JOIN Events e ON e.school_id = sc.school_id
+                WHERE sc.poc_username = u.username AND e.event_id = %s
+              )))
+        """, (session["user"]["username"], event_id))
+        if not cur.fetchone():
+            return jsonify({"error": "Access denied"}), 403
+
         cur.execute(
             f"SELECT COUNT(*) AS c FROM Students s WHERE {student_where}",
             student_params,
@@ -301,56 +313,7 @@ def api_event_stats(event_id):
         )
         absent = cur.fetchone()["c"]
 
-        # Count distinct students with ANY health record (filtered)
         hr_join_where = student_where.replace("s.", "st.")
-        cur.execute(
-            f"SELECT COUNT(DISTINCT hr.student_id) AS c FROM Health_Records hr "
-            f"JOIN Students st ON hr.student_id = st.student_id "
-            f"WHERE hr.event_id = %s AND {hr_join_where}",
-            [event_id] + student_params,
-        )
-        screened = cur.fetchone()["c"]
-
-        # Count assessments + per-department breakdown
-        normal = 0
-        observation = 0
-        referred = 0
-        dept_breakdown = {}  
-
-        cur.execute(
-            f"SELECT hr.json_data, hr.category FROM Health_Records hr "
-            f"JOIN Students st ON hr.student_id = st.student_id "
-            f"WHERE hr.event_id = %s AND {hr_join_where}",
-            [event_id] + student_params,
-        )
-        records = cur.fetchall()
-        
-        for r in records:
-            try:
-                d = json.loads(r["json_data"]) if isinstance(r["json_data"], str) else (r["json_data"] or {})
-                raw = str(d.get("status") or d.get("assessment") or "").strip().upper()
-                if raw in ("N", "NORMAL"):
-                    a = "N"
-                elif raw in ("O", "OBSERVATION"):
-                    a = "O"
-                elif raw in ("R", "REFERRED", "REFERRAL"):
-                    a = "R"
-                else:
-                    continue
-                cat = r["category"] or "Other"
-                if cat not in dept_breakdown:
-                    dept_breakdown[cat] = {"N": 0, "O": 0, "R": 0}
-                if a == "N":
-                    normal += 1
-                    dept_breakdown[cat]["N"] += 1
-                elif a == "O":
-                    observation += 1
-                    dept_breakdown[cat]["O"] += 1
-                elif a == "R":
-                    referred += 1
-                    dept_breakdown[cat]["R"] += 1
-            except Exception:
-                pass
 
         # Get individual health records (filtered)
         cur.execute(f"""
@@ -377,13 +340,8 @@ def api_event_stats(event_id):
 
     return jsonify({
         "total_students": total_students,
-        "screened": screened,
-        "normal": normal,
-        "observation": observation,
-        "referred": referred,
         "absent": absent,
-        "dept_breakdown": dept_breakdown,
-        "records": rows_to_list(hr_rows),
+        **summarize_screening(rows_to_list(hr_rows)),
         "staff": rows_to_list(volunteers),
     })
 
