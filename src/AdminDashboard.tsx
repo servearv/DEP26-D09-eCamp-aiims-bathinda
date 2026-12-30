@@ -1,16 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useScreeningStats } from './hooks/useScreeningStats';
 import {
   Calendar, Users, UserPlus, Search, Plus, X, Check,
   MapPin, Phone, Mail, Clock, Tag, ChevronDown, ChevronRight,
   Activity, FileText, Stethoscope, School, ExternalLink,
   HeartPulse, Eye, Ear, Scan, Bell, ClipboardCheck, AlertCircle, Loader2,
-  ScrollText, RefreshCw, Filter, ShieldCheck, Trash2, Upload, Printer
+  ScrollText, RefreshCw, Filter, ShieldCheck, Trash2, Upload, Printer, UserCog
 } from 'lucide-react';
 import AnalyticsPanel, { DepartmentBreakdownChart } from './components/AnalyticsCharts';
 import { AddStudentModal, CSVUploadPanel } from './components/StudentModals';
 import { SPECIALTIES, SpecialtyIcon, specialtyDarkColor, specialtyLabel } from './constants/specialties';
 import { printSlips, fetchSlips, openPrintWindow } from './lib/printSlip';
 import DownloadDataButton from './components/DownloadDataButton';
+import AssessmentTemplatePreview from './components/AssessmentTemplatePreview';
 
 type User = { username: string; role: string; name: string };
 
@@ -114,7 +116,7 @@ function formatDateDisplay(dateStr: string): string {
 // ██ ADMIN DASHBOARD
 // ══════════════════════════════════════════
 export default function AdminDashboard({ user }: { user: User }) {
-  const [activeTab, setActiveTab] = useState<'events' | 'register' | 'camp-requests' | 'logs'>('events');
+  const [activeTab, setActiveTab] = useState<'events' | 'register' | 'camp-requests' | 'templates' | 'logs'>('events');
   const [defaultRole, setDefaultRole] = useState('');
   const [pendingCount, setPendingCount] = useState(0);
 
@@ -194,6 +196,16 @@ export default function AdminDashboard({ user }: { user: User }) {
           )}
         </button>
         <button
+          aria-pressed={activeTab === 'templates'}
+          onClick={() => setActiveTab('templates')}
+          className={`template-entry flex items-center space-x-2 px-4 py-3 rounded-xl text-sm font-medium transition-all flex-1 justify-center min-w-0 ${activeTab === 'templates'
+              ? 'bg-gradient-to-r from-cyan-500/20 to-blue-600/20 text-cyan-400 border border-cyan-500/30 shadow-[0_0_12px_rgba(34,211,238,0.1)]'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+            }`}
+        >
+          <Eye className="w-4 h-4" /><span>Templates</span>
+        </button>
+        <button
           onClick={() => setActiveTab('logs')}
           className={`flex items-center space-x-2 px-4 py-3 rounded-xl text-sm font-medium transition-all flex-1 justify-center min-w-0 ${activeTab === 'logs'
               ? 'bg-gradient-to-r from-violet-500/20 to-purple-600/20 text-violet-400 border border-violet-500/30 shadow-[0_0_12px_rgba(139,92,246,0.1)]'
@@ -207,6 +219,7 @@ export default function AdminDashboard({ user }: { user: User }) {
       {activeTab === 'events' && <EventsTab user={user} onAddNewSchool={switchToRegisterSchool} />}
       {activeTab === 'register' && <RegisterTab user={user} defaultRole={defaultRole} onRoleConsumed={() => setDefaultRole('')} />}
       {activeTab === 'camp-requests' && <CampRequestsTab user={user} onCountChange={fetchPendingCount} />}
+      {activeTab === 'templates' && <AssessmentTemplatePreview userRole={user.role} userName={user.name} />}
       {activeTab === 'logs' && <AdminLogsTab />}
     </div>
   );
@@ -477,7 +490,6 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
   eventId: number; event: EventData; user: User; onRefresh: () => void;
 }) {
   const [activeSection, setActiveSection] = useState<'details' | 'students' | 'records'>('details');
-  const [stats, setStats] = useState<EventStats | null>(null);
 
   // Students tab state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -493,17 +505,15 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
   const [recClassFilter, setRecClassFilter] = useState('');
   const [recSectionFilter, setRecSectionFilter] = useState('');
   const [recGenderFilter, setRecGenderFilter] = useState('');
-
-  useEffect(() => {
-    if (activeSection === 'records') {
-      const params = new URLSearchParams();
-      if (recClassFilter) params.set('student_class', recClassFilter);
-      if (recSectionFilter) params.set('section', recSectionFilter);
-      if (recGenderFilter) params.set('gender', recGenderFilter);
-      const qs = params.toString();
-      fetch(`/api/events/${eventId}/stats${qs ? '?' + qs : ''}`).then(r => r.json()).then(setStats);
-    }
-  }, [activeSection, eventId, recClassFilter, recSectionFilter, recGenderFilter]);
+  const { stats, statsLoading, statsError, fetchStats } = useScreeningStats<EventStats>(
+    eventId, recClassFilter, recSectionFilter, recGenderFilter, activeSection === 'records',
+  );
+  const warning = statsError && (
+    <p role="alert" className="text-amber-300 text-sm">
+      Could not refresh screening data. {stats && 'Showing the last successful results.'}{' '}
+      <button onClick={fetchStats} disabled={statsLoading} className="underline">Retry</button>
+    </p>
+  );
 
   const fetchStudentList = () => {
     setStudentsLoading(true);
@@ -716,6 +726,7 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
         )}
 
         {/* CAMP RECORDS (with Active Volunteers at top) */}
+        {activeSection === 'records' && warning}
         {activeSection === 'records' && (
           stats ? (
             <div className="space-y-4">
@@ -743,7 +754,17 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
                   <button onClick={() => { setRecClassFilter(''); setRecSectionFilter(''); setRecGenderFilter(''); }}
                     className="text-xs text-red-400 hover:text-red-300 underline transition-colors">Clear</button>
                 )}
-                <div className="ml-auto">
+                <div className="ml-auto flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={fetchStats}
+                    disabled={statsLoading}
+                    className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700 transition-all disabled:opacity-50"
+                    title="Refresh screening records"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${statsLoading ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
                   <DownloadDataButton eventId={eventId} filters={{ student_class: recClassFilter, section: recSectionFilter, gender: recGenderFilter }} />
                 </div>
               </div>
@@ -799,15 +820,15 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
                       {stats.records.map((rec: any) => {
                         let assessment = '—';
                         try {
-                          const d = JSON.parse(rec.json_data);
-                          const st = d.status || d.assessment;
+                          const d = typeof rec.json_data === 'string' ? JSON.parse(rec.json_data) : rec.json_data;
+                          const st = rec.assessment_code || d.status || d.assessment;
                           assessment = st === 'N' ? 'Normal' : st === 'O' ? 'Observation' : st === 'R' ? 'Referred' : '—';
                         } catch { }
                         const assessColor = assessment === 'Normal' ? 'text-emerald-400' : assessment === 'Referred' ? 'text-red-400' : assessment === 'Observation' ? 'text-amber-400' : 'text-slate-400';
                         return (
                           <tr key={rec.record_id} className="hover:bg-slate-800/30">
                             <td className="py-2.5 pr-4 text-white font-medium text-xs">{rec.student_name}</td>
-                            <td className="py-2.5 pr-4 text-cyan-400 text-xs">{rec.doctor_id}</td>
+                            <td className="py-2.5 pr-4 text-cyan-400 text-xs" title={rec.doctor_id || undefined}>{rec.doctor_name || rec.doctor_id || '—'}</td>
                             <td className="py-2.5 pr-4">
                               <span className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-xs font-medium border ${getCategoryColor(rec.category)}`}>
                                 {getCategoryIcon(rec.category)}
@@ -824,7 +845,7 @@ function EventExpandedPanel({ eventId, event, user, onRefresh }: {
                 </div>
               )}
             </div>
-          ) : (
+          ) : !statsError && (
             <p className="text-slate-400 text-sm text-center py-6">Loading...</p>
           )
         )}
@@ -1255,6 +1276,7 @@ function ManageUsersList() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [editingRoleUser, setEditingRoleUser] = useState<any | null>(null);
   const itemsPerPage = 10;
 
   const fetchUsers = () => {
@@ -1268,14 +1290,14 @@ function ManageUsersList() {
   useEffect(() => { fetchUsers(); }, []);
 
   const handleDelete = async (username: string) => {
-    if (!window.confirm(`Are you sure you want to delete user ${username}? This may remove their access and associated records.`)) return;
+    if (!window.confirm(`Remove user ${username}?\n\nTheir login access will be revoked, while all their existing examination records and attribution will be preserved.`)) return;
     try {
-      const res = await fetch(`/api/admin/users/${username}`, { method: 'DELETE' });
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(username)}`, { method: 'DELETE' });
       const data = await res.json();
       if (data.success) {
         fetchUsers();
       } else {
-        alert(data.message || 'Failed to delete user');
+        alert(data.message || 'Failed to remove user');
       }
     } catch {
       alert('Connection error');
@@ -1368,13 +1390,22 @@ function ManageUsersList() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     {u.username !== 'Admin' && (
-                      <button
-                        onClick={() => handleDelete(u.username)}
-                        className="p-1.5 bg-red-50 text-red-500 hover:bg-red-100 rounded-lg transition-colors border border-red-200"
-                        title="Delete User"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="inline-flex items-center space-x-1.5">
+                        <button
+                          onClick={() => setEditingRoleUser(u)}
+                          className="p-1.5 bg-cyan-50 text-cyan-700 hover:bg-cyan-100 rounded-lg transition-colors border border-cyan-200"
+                          title="Change Role"
+                        >
+                          <UserCog className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(u.username)}
+                          className="p-1.5 bg-red-50 text-red-500 hover:bg-red-100 rounded-lg transition-colors border border-red-200"
+                          title="Remove User (preserves records)"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -1411,6 +1442,135 @@ function ManageUsersList() {
           </div>
         </div>
       )}
+
+      {editingRoleUser && (
+        <ChangeRoleModal
+          targetUser={editingRoleUser}
+          onClose={() => setEditingRoleUser(null)}
+          onSaved={() => {
+            setEditingRoleUser(null);
+            fetchUsers();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ChangeRoleModal({ targetUser, onClose, onSaved }: {
+  targetUser: any; onClose: () => void; onSaved: () => void;
+}) {
+  const [role, setRole] = useState(targetUser.role || 'Community_Medicine');
+  const [schoolName, setSchoolName] = useState('');
+  const [schoolAddress, setSchoolAddress] = useState('');
+  const [pocDesignation, setPocDesignation] = useState('');
+  const [pocPhone, setPocPhone] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const roleChoices = [...ALL_REGISTER_ROLES, { key: 'Other', label: 'Other' }];
+  const needsSchoolInfo = role === 'School POC' && targetUser.role !== 'School POC';
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const payload: Record<string, string> = { role };
+      if (needsSchoolInfo) {
+        payload.school_name = schoolName;
+        payload.school_address = schoolAddress;
+        payload.poc_designation = pocDesignation;
+        payload.poc_phone = pocPhone;
+      }
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(targetUser.username)}/role`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.success) {
+        onSaved();
+      } else {
+        setError(data.message || 'Failed to update role');
+      }
+    } catch {
+      setError('Connection error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
+      <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-lg p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <button onClick={onClose} className="absolute top-4 right-4 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+        <h3 className="text-xl font-bold text-white mb-1 flex items-center">
+          <UserCog className="w-5 h-5 mr-2 text-cyan-400" />
+          Change User Role
+        </h3>
+        <p className="text-xs text-slate-400 mb-4">
+          {targetUser.name || targetUser.username} (<span className="font-mono text-cyan-400">{targetUser.username}</span>)
+        </p>
+
+        <div className="p-3 rounded-xl border border-cyan-500/20 bg-cyan-500/10 text-xs text-cyan-300 mb-4">
+          Existing examination records and attribution submitted under previous roles will remain preserved and visible.
+        </div>
+
+        {error && (
+          <div className="p-3 rounded-xl text-xs border bg-red-500/10 border-red-500/30 text-red-400 mb-4">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSave} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-400 uppercase tracking-wider mb-2">New Role</label>
+            <div className="flex flex-wrap gap-2">
+              {roleChoices.map(r => (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => { setRole(r.key); setError(''); }}
+                  className={`px-3 py-2 rounded-xl font-bold text-xs transition-all border ${
+                    role === r.key
+                      ? r.key === 'School POC'
+                        ? 'bg-violet-500/20 text-violet-400 border-violet-500/30'
+                        : SPECIALIST_ROLES.some(s => s.key === r.key)
+                          ? getCategoryColor(r.key)
+                          : 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30'
+                      : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-600'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {needsSchoolInfo && (
+            <div className="space-y-3 p-4 bg-violet-500/5 border border-violet-500/20 rounded-2xl">
+              <h4 className="text-xs font-bold text-violet-400 uppercase tracking-wider flex items-center">
+                <School className="w-3.5 h-3.5 mr-1.5" /> School Link (if not yet linked)
+              </h4>
+              <ModalInput label="School Name" value={schoolName} onChange={setSchoolName} placeholder="e.g. Govt High School, Bathinda" />
+              <ModalInput label="School Address" value={schoolAddress} onChange={setSchoolAddress} placeholder="Full address" />
+              <div className="grid grid-cols-2 gap-3">
+                <ModalInput label="PoC Designation" value={pocDesignation} onChange={setPocDesignation} placeholder="e.g. Principal" />
+                <ModalInput label="PoC Phone" value={pocPhone} onChange={setPocPhone} placeholder="e.g. 9876543210" type="tel" />
+              </div>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold py-3 rounded-xl shadow-lg transition-all disabled:opacity-50"
+          >
+            {saving ? 'Updating Role...' : 'Save Role'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

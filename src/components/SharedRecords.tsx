@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { History, X, Loader2, AlertTriangle, ClipboardList, Calendar, Eye, Ear, Scan, Activity, Stethoscope } from 'lucide-react';
+import { io } from 'socket.io-client';
+import { ChevronDown, ChevronRight, History, X, Loader2, AlertTriangle, ClipboardList, Calendar, Eye, Ear, Scan, Activity, Stethoscope } from 'lucide-react';
 
 export interface SharedStudent {
   registration_number?: string;
@@ -452,9 +453,8 @@ export function OtherRecordsPanel({ studentId, eventId, currentCategory }: {
 
   // Also listen for real-time updates
   useEffect(() => {
-    if (!io) return;
     try {
-      const socket = io.connect(window.location.origin, { transports: ['websocket', 'polling'] });
+      const socket = io(window.location.origin, { transports: ['websocket', 'polling'] });
       socket.on('exam_saved', (data: any) => {
         if (data.student_id === studentId || !data.student_id) {
           fetch(`/api/students/${studentId}/all-records?event_id=${eventId}`)
@@ -525,7 +525,7 @@ export function OtherRecordsPanel({ studentId, eventId, currentCategory }: {
                       <span className="text-[#9CA3AF]">{meta.icon}</span>
                       <span className="text-sm font-semibold text-[#1F2937]">{meta.label}</span>
                       <span className="truncate text-xs text-[#9CA3AF]">
-                        · {r.doctor_id}{ts ? ` · ${ts}` : ''}
+                        · {r.doctor_name || r.doctor_id || '-'}{ts ? ` · ${ts}` : ''}
                       </span>
                     </div>
                     {d.status ? <StatusBadge status={d.status} /> : null}
@@ -652,7 +652,7 @@ export function StudentHistoryModal({ student, schoolId, onClose }: {
                                   {statusLabel(d.status)}
                                 </span>
                               )}
-                              <span className="text-[10px] text-gray-400">{r.doctor_id}</span>
+                              <span className="text-[10px] text-gray-400">{r.doctor_name || r.doctor_id || '-'}</span>
                             </div>
                           </div>
                           <SpecialistRecordBody category={r.category} d={d} />

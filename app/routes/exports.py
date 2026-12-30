@@ -97,7 +97,8 @@ def api_event_slips(event_id):
 
         cur.execute(f"""
             SELECT hr.record_id, hr.student_id, hr.category, hr.doctor_id, hr.json_data,
-                   hr.timestamp, u.name AS doctor_name
+                   hr.timestamp,
+                   COALESCE(NULLIF(hr.doctor_name, ''), u.name, hr.doctor_id) AS doctor_name
             FROM Health_Records hr
             LEFT JOIN Users u ON u.username = hr.doctor_id
             WHERE {' AND '.join(conditions)}
@@ -300,7 +301,8 @@ def api_event_export(event_id):
 
         cur.execute(f"""
             SELECT hr.record_id, hr.student_id, hr.category, hr.doctor_id, hr.json_data,
-                   hr.timestamp, u.name AS doctor_name
+                   hr.timestamp,
+                   COALESCE(NULLIF(hr.doctor_name, ''), u.name, hr.doctor_id) AS doctor_name
             FROM Health_Records hr
             JOIN Students s ON s.student_id = hr.student_id
             LEFT JOIN Users u ON u.username = hr.doctor_id

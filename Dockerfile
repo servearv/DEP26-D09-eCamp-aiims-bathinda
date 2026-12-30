@@ -40,5 +40,5 @@ EXPOSE 5000
 # Default port
 ENV PORT=5000
 
-# Start with database initialization, then gunicorn
-CMD sh -c 'python -c "import server; server.init_db()" && exec gunicorn server:app --bind 0.0.0.0:5000 --workers 2 --timeout 120'
+# Start with database initialization, then gunicorn (gthread + single worker keeps Socket.IO non-blocking without Redis)
+CMD sh -c 'python -c "import server; server.init_db()" && exec gunicorn server:app --bind 0.0.0.0:5000 --worker-class gthread --workers 1 --threads 50 --timeout 120'

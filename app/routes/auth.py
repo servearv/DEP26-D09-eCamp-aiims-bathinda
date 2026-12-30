@@ -25,7 +25,9 @@ def api_auth_identify():
     with get_db_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute(
-            "SELECT username, email, role, name, password FROM Users WHERE LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)",
+            "SELECT username, email, role, name, password FROM Users "
+            "WHERE (LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)) "
+            "AND COALESCE(is_active, TRUE) = TRUE",
             (identifier, identifier),
         )
         user = cur.fetchone()
@@ -51,7 +53,9 @@ def api_auth_send_otp():
     with get_db_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute(
-            "SELECT username, email, name FROM Users WHERE LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)",
+            "SELECT username, email, name FROM Users "
+            "WHERE (LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)) "
+            "AND COALESCE(is_active, TRUE) = TRUE",
             (identifier, identifier),
         )
         user = cur.fetchone()
@@ -102,7 +106,9 @@ def api_auth_verify_otp():
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute(
             "SELECT username, email, role, name, password, designation, specialization, "
-            "otp_code, otp_expires FROM Users WHERE LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)",
+            "otp_code, otp_expires FROM Users "
+            "WHERE (LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)) "
+            "AND COALESCE(is_active, TRUE) = TRUE",
             (identifier, identifier),
         )
         user = cur.fetchone()
@@ -151,7 +157,8 @@ def api_login():
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute(
             "SELECT username, email, role, name, password, designation, specialization "
-            "FROM Users WHERE LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)",
+            "FROM Users WHERE (LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)) "
+            "AND COALESCE(is_active, TRUE) = TRUE",
             (identifier, identifier),
         )
         user = cur.fetchone()
@@ -239,11 +246,28 @@ def api_change_password():
 
 @bp.route("/api/session", methods=["GET"])
 def api_session():
-    """Return current session user (survives page refresh)."""
-    user = session.get("user")
-    if user:
-        return jsonify({"success": True, "user": user})
-    return jsonify({"success": False}), 401
+    """Return current session user refreshed from DB (survives refresh and role edits)."""
+    sess_user = session.get("user")
+    if not sess_user:
+        return jsonify({"success": False}), 401
+
+    with get_db_conn() as conn:
+        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur.execute(
+            "SELECT username, email, role, name, designation, specialization, "
+            "COALESCE(is_active, TRUE) AS is_active "
+            "FROM Users WHERE username = %s",
+            (sess_user["username"],),
+        )
+        row = cur.fetchone()
+
+    if not row or not row["is_active"]:
+        session.clear()
+        return jsonify({"success": False}), 401
+
+    pub = user_public(row_to_dict(row))
+    session["user"] = pub
+    return jsonify({"success": True, "user": pub})
 
 
 @bp.route("/api/logout", methods=["POST"])

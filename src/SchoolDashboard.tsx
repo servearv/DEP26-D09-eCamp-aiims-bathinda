@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import { useScreeningStats } from './hooks/useScreeningStats';
+import { io } from 'socket.io-client';
 import {
   Calendar, Users, Plus, X, Check, ChevronRight, ArrowRight,
   Upload, Download, FileText, Activity, UserPlus, Search,
@@ -12,10 +14,6 @@ import { AddStudentModal, CSVUploadPanel } from './components/StudentModals';
 import DownloadDataButton from './components/DownloadDataButton';
 import { printSlips, fetchSlips, openPrintWindow } from './lib/printSlip';
 import { specialtyLabel } from './constants/specialties';
-
-// Socket.IO client (optional)
-let io: any = null;
-try { io = require('socket.io-client'); } catch {}
 
 // ── Types ──
 type User = { username: string; role: string; name: string };
@@ -151,7 +149,7 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
   useEffect(() => {
     fetch(`/api/events/school?username=${encodeURIComponent(user.username)}`)
       .then(r => r.json())
-      .then(data => { setEvents(data); setLoading(false); })
+      .then(data => { setEvents(Array.isArray(data) ? data : []); setLoading(false); })
       .catch(() => setLoading(false));
   }, [user.username]);
 
@@ -160,6 +158,7 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
     fetch(`/api/camp-requests/school?username=${encodeURIComponent(user.username)}`)
       .then(r => r.json())
       .then(data => {
+        if (!Array.isArray(data)) throw new Error("Invalid camp requests");
         setCampRequests(data);
         setPendingCount(data.filter((r: CampRequest) => r.status === 'Pending').length);
         setRequestsLoading(false);
@@ -199,7 +198,7 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
   };
 
   const filteredEvents = events.filter(e => {
-    const matchesSearch = e.school_name.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = (e.school_name || '').toLowerCase().includes(searchQuery.toLowerCase());
     if (activeTab === 'My Requests') return false;
     const eventTag = computeTag(e);
     return matchesSearch && eventTag === activeTab;
@@ -323,10 +322,12 @@ function SchoolEventList({ user, onSelect }: { user: User; onSelect: (e: EventDa
           {loading ? (
             <div className="text-center py-12 text-slate-400">Loading events...</div>
           ) : filteredEvents.length === 0 ? (
-            <div className="bg-slate-900/80 backdrop-blur-xl p-12 rounded-2xl border border-slate-800 text-center">
-              <Calendar className="w-12 h-12 text-slate-600 mx-auto mb-4" />
-              <p className="text-slate-400">No {activeTab.toLowerCase()} events found.</p>
-              {searchQuery && <p className="text-slate-500 text-sm mt-1">Try adjusting your search query.</p>}
+            <div className="bg-slate-900/80 backdrop-blur-xl p-12 rounded-2xl border border-slate-800 text-center space-y-4">
+              <Calendar className="w-12 h-12 text-slate-600 mx-auto" />
+              <div>
+                <p className="text-slate-400">No {activeTab.toLowerCase()} events found.</p>
+                {searchQuery && <p className="text-slate-500 text-sm mt-1">Try adjusting your search query.</p>}
+              </div>
             </div>
           ) : (
             <div className="space-y-3">
@@ -475,9 +476,8 @@ function RosterManagement({ user, eventId, event }: { user: User; eventId: numbe
 
   // Real-time Socket.IO listener for live roster updates
   useEffect(() => {
-    if (!io) return;
     try {
-      const socket = io.connect(window.location.origin, { transports: ['websocket', 'polling'] });
+      const socket = io(window.location.origin, { transports: ['websocket', 'polling'] });
       const refresh = (data: any) => {
         if (!data.event_id || data.event_id === eventId) fetchStudents();
       };
@@ -486,7 +486,7 @@ function RosterManagement({ user, eventId, event }: { user: User; eventId: numbe
       socket.on('exam_saved', refresh);
       return () => { socket.disconnect(); };
     } catch {}
-  }, [eventId]);
+  }, [eventId, searchQuery, statusFilter, classFilter, sectionFilter, genderFilter]);
 
   const toggleAbsent = async (studentId: number, currentStatus: string) => {
     const newStatus = currentStatus === 'Absent' ? 'Pending Examination' : 'Absent';
@@ -803,7 +803,7 @@ function RosterManagement({ user, eventId, event }: { user: User; eventId: numbe
                         </button>
                       </div>
                       <div className="space-y-1 text-xs text-slate-300">
-                        <p><span className="text-slate-500">Doctor:</span> {rec.doctor_id}</p>
+                        <p><span className="text-slate-500">Doctor:</span> {rec.doctor_name || rec.doctor_id || '—'}</p>
                         {d.clinicalFindings && <p><span className="text-slate-500">Findings:</span> {d.clinicalFindings}</p>}
                         {d.diagnosis && <p><span className="text-slate-500">Dx:</span> {d.diagnosis}</p>}
                         {(d.medicines || []).length > 0 && (
@@ -848,7 +848,6 @@ function RosterManagement({ user, eventId, event }: { user: User; eventId: numbe
 // ██ OPTION B: PROGRESS TRACKING
 // ════════════════════════════════════════
 function ProgressTracking({ eventId }: { eventId: number }) {
-  const [stats, setStats] = useState<EventStats | null>(null);
   const [expandedReferral, setExpandedReferral] = useState<number | null>(null);
   const [classFilter, setClassFilter] = useState('');
   const [sectionFilter, setSectionFilter] = useState('');
@@ -857,22 +856,17 @@ function ProgressTracking({ eventId }: { eventId: number }) {
   const CLASSES_PT = ['Nursery', 'LKG', 'UKG', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
   const SECTIONS_PT = ['A', 'B', 'C', 'D', 'E'];
 
-  useEffect(() => {
-    const params = new URLSearchParams();
-    if (classFilter) params.set('student_class', classFilter);
-    if (sectionFilter) params.set('section', sectionFilter);
-    if (genderFilter) params.set('gender', genderFilter);
-    const qs = params.toString();
-    fetch(`/api/events/${eventId}/stats${qs ? '?' + qs : ''}`)
-      .then(r => r.json())
-      .then(setStats)
-      .catch(e => {
-        console.error("Error fetching stats:", e);
-        setStats({ total_students: 0, screened: 0, normal: 0, observation: 0, referred: 0, absent: 0, records: [], staff: [] });
-      });
-  }, [eventId, classFilter, sectionFilter, genderFilter]);
+  const { stats, statsLoading, statsError, fetchStats } = useScreeningStats<EventStats>(
+    eventId, classFilter, sectionFilter, genderFilter,
+  );
+  const warning = statsError && (
+    <p role="alert" className="text-amber-300 text-sm">
+      Could not refresh screening data. {stats && 'Showing the last successful results.'}{' '}
+      <button onClick={fetchStats} disabled={statsLoading} className="underline">Retry</button>
+    </p>
+  );
 
-  if (!stats) return <div className="text-center py-8 text-slate-400">Loading statistics...</div>;
+  if (!stats) return warning || <div className="text-center py-8 text-slate-400">Loading statistics...</div>;
 
   type DeptCounts = { N: number; O: number; R: number };
   const deptEntries = Object.entries(stats.dept_breakdown || {}).sort((a, b) => a[0].localeCompare(b[0])) as [string, DeptCounts][];
@@ -904,12 +898,16 @@ function ProgressTracking({ eventId }: { eventId: number }) {
             <button onClick={() => { setClassFilter(''); setSectionFilter(''); setGenderFilter(''); }}
               className="text-xs text-red-400 underline">Clear</button>
           )}
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-3">
+            <button onClick={fetchStats} disabled={statsLoading} className="text-sm text-cyan-300">
+              {statsLoading ? 'Refreshing...' : 'Refresh'}
+            </button>
             <DownloadDataButton eventId={eventId} filters={{ student_class: classFilter, section: sectionFilter, gender: genderFilter }} />
           </div>
         </div>
       </div>
 
+      {warning}
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         <StatCard label="Total Students" value={stats.total_students} color="text-violet-400" />
@@ -1003,8 +1001,8 @@ function ProgressTracking({ eventId }: { eventId: number }) {
                   let assessment = '—';
                   let referralDepts: string[] = [];
                   try {
-                    const d = JSON.parse(rec.json_data);
-                    const st = d.status || d.assessment;
+                    const d = typeof rec.json_data === 'string' ? JSON.parse(rec.json_data) : rec.json_data;
+                    const st = rec.assessment_code || d.status || d.assessment;
                     assessment = st === 'N' ? 'Normal' : st === 'O' ? 'Observation' : st === 'R' ? 'Referred' : '—';
                     if (d.referralDepts) referralDepts = d.referralDepts;
                   } catch {}
@@ -1023,7 +1021,7 @@ function ProgressTracking({ eventId }: { eventId: number }) {
                     <React.Fragment key={rec.record_id}>
                       <tr className="hover:bg-slate-800/30 transition-colors">
                         <td className="px-5 py-3 text-white font-medium">{rec.student_name}</td>
-                        <td className="px-5 py-3 text-violet-400">{rec.doctor_id}</td>
+                        <td className="px-5 py-3 text-violet-400" title={rec.doctor_id || undefined}>{rec.doctor_name || rec.doctor_id || '—'}</td>
                         <td className="px-5 py-3">
                           <button onClick={() => assessment === 'Referred' && setExpandedReferral(isExpanded ? null : rec.record_id)}
                             className={`px-3 py-1 rounded-full text-xs font-bold border ${badgeStyle} inline-flex items-center space-x-1`}>
@@ -1377,7 +1375,7 @@ function SchoolPreviousRecordsModal({ student, schoolId, eventId, onClose }: {
                                   {statusLabel(d.status)}
                                 </span>
                               )}
-                              <span className="text-[10px] text-slate-500">{r.doctor_id}</span>
+                              <span className="text-[10px] text-slate-500">{r.doctor_name || r.doctor_id || '—'}</span>
                             </div>
                           </div>
                           {d.clinicalFindings && <p className="text-[11px] text-slate-300 mt-1"><span className="text-slate-500 font-medium">Findings:</span> {d.clinicalFindings}</p>}
